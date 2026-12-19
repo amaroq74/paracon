@@ -1960,16 +1960,17 @@ def recent_add(recent, call, limit=RECENT_LIMIT):
     return ([call] + [c for c in recent if c.upper() != call])[:limit]
 
 
-class AprsLine(urwid.WidgetWrap):
+class AprsLine(urwid.AttrMap):
     """
     One line of the APRS Messages window. A line may carry the station that
     a reply to it should go to; double-clicking such a line passes that
-    station to on_reply.
+    station to on_reply. This is an AttrMap so that the window's logging
+    list walker can extract its plain text.
     """
     def __init__(self, markup, reply_to=None, on_reply=None):
         self.reply_to = reply_to
         self.on_reply = on_reply
-        super().__init__(urwid.AttrMap(urwid.Text(markup), 'monitor_text'))
+        super().__init__(urwid.Text(markup), 'monitor_text')
 
     def mouse_event(self, size, event, button, col, row, focus):
         if (event == 'double mouse press' and button == 1

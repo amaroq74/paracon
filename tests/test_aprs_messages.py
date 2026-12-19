@@ -15,6 +15,7 @@ def _urwid_stub():
     mod = types.ModuleType('urwid')
     mod.ListBox = object
     mod.WidgetWrap = object
+    mod.AttrMap = object
     mod.__getattr__ = lambda name: MagicMock()
     return mod
 
