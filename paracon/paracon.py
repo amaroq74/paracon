@@ -1933,6 +1933,7 @@ class UnprotoDialog(urwidx.FormDialog):
         info = self.UnprotoInfo(src, dst, ' '.join(vias), port)
         urwid.emit_signal(self, 'unproto_info', info)
 
+
 # =============================================================================
 # APRS Messages
 # =============================================================================
@@ -1945,6 +1946,40 @@ class UnprotoDialog(urwidx.FormDialog):
 #
 #   Its also temping to put in a retry mechanism for message send, but instead I
 #   opted for allowing a simple shift up key to retrieve last message for manual resend.
+
+# Most stations kept in the APRS Messages recent stations list.
+RECENT_LIMIT = 15
+
+
+def recent_add(recent, call, limit=RECENT_LIMIT):
+    """
+    Return a new recent stations list with call (upper-cased) first, any
+    earlier entry for the same call removed, and no more than limit entries.
+    """
+    call = call.upper()
+    return ([call] + [c for c in recent if c.upper() != call])[:limit]
+
+
+class AprsLine(urwid.AttrMap):
+    """
+    One line of the APRS Messages window. A line may carry the station that
+    a reply to it should go to; double-clicking such a line passes that
+    station to on_reply. This is an AttrMap so that the window's logging
+    list walker can extract its plain text.
+    """
+    def __init__(self, markup, reply_to=None, on_reply=None):
+        self.reply_to = reply_to
+        self.on_reply = on_reply
+        super().__init__(urwid.Text(markup), 'monitor_text')
+
+    def mouse_event(self, size, event, button, col, row, focus):
+        if (event == 'double mouse press' and button == 1
+                and self.reply_to and self.on_reply):
+            self.on_reply(self.reply_to)
+            return True
+        return False
+
+
 class AprsScreen(urwid.WidgetWrap):
     """
     A dedicated screen for APRS direct and group messages. Messages are sent as unproto
@@ -1954,11 +1989,13 @@ class AprsScreen(urwid.WidgetWrap):
     """
     class MenuCommand(Enum):
         CONFIGURE = 'Dest/Src'
+        RECENT = 'To'
 
     def __init__(self, mwin):
         self._aprs_msg_counter = 0
         self._mon = mwin
         self._last_sent = ''
+        self._last_sender = ''
         self._seen_msg_ids = set()
         self._seen_acks = set()
         self._seen_group_msgs = set()
@@ -2024,17 +2061,40 @@ class AprsScreen(urwid.WidgetWrap):
     @staticmethod
     def _is_group_call(call):
         """
-        True if the addressee is a general one (CQ, QST, or a bulletin such
-        as BLN1 or BLNA) rather than an individual station.
+        True if the addressee is a general one rather than an individual
+        station: CQ, QST, ALL, a bulletin such as BLN1 or BLNA, or a weather
+        alert (NWS-xxx, NWS_xxx, SKYxxx, CWAxxx, BOMxxx).
         """
         call = call.upper()
-        return call in ('CQ', 'QST') or call.startswith('BLN')
+        return (call in ('CQ', 'QST', 'ALL')
+                or call.startswith(
+                    ('BLN', 'NWS-', 'NWS_', 'SKY', 'CWA', 'BOM')))
 
     def _add_inbound(self, attr, call_from, to_call, msg_num, body):
         ts = datetime.datetime.now().strftime('[%H:%M:%S]')
         num = ' [{}]'.format(msg_num) if msg_num else ''
         self.add_line((attr, '{} From {} To {}{}: {}'.format(
-            ts, call_from, to_call, num, body)))
+            ts, call_from, to_call, num, body)), reply_to=call_from)
+        self._last_sender = call_from
+        self._remember(call_from)
+
+    def _recent_calls(self):
+        recent = config.get('AprsMessages', 'recent') or ''
+        return recent.split()
+
+    def _remember(self, call):
+        """
+        Move a station to the top of the saved recent stations list. Group
+        addresses such as CQ are never remembered.
+        """
+        if not call or self._is_group_call(call):
+            return
+        old = self._recent_calls()
+        recent = recent_add(old, call)
+        if recent == old:
+            return
+        config.set('AprsMessages', 'recent', ' '.join(recent))
+        config.save_config()
 
     def _receive_group_message(self, call_from, to_call, msg_num, body):
         """
@@ -2151,8 +2211,10 @@ class AprsScreen(urwid.WidgetWrap):
             app.server_disappeared()
             return
         ts = datetime.datetime.now().strftime('[%H:%M:%S]')
-        self.add_line(('aprs_outbound', '{} To {} [{}]: {}'.format(ts, to, self._aprs_msg_counter, text)))
+        self.add_line(('aprs_outbound', '{} To {} [{}]: {}'.format(
+            ts, to, self._aprs_msg_counter, text)), reply_to=to)
         self._last_sent = text
+        self._remember(to)
 
     def _valid_config(self, src, to):
         if not src or not ax25.Address.valid_call(src):
@@ -2168,6 +2230,13 @@ class AprsScreen(urwid.WidgetWrap):
     def _handle_menu_command(self, cmd):
         if cmd is self.MenuCommand.CONFIGURE:
             self._configure()
+        elif cmd is self.MenuCommand.RECENT:
+            self._choose_recent()
+
+    def _choose_recent(self):
+        dlg = RecentStationsDialog(self._recent_calls())
+        urwid.connect_signal(dlg, 'station_selected', self._set_to)
+        dlg.show(app._loop)
 
     def _configure(self):
         dlg = AprsDialog()
@@ -2203,11 +2272,25 @@ class AprsScreen(urwid.WidgetWrap):
     # Display
     # ------------------------------------------------------------------
 
-    def add_line(self, line):
+    def _set_to(self, call):
+        """
+        Make call the station that messages are sent to, save it, and put
+        the cursor in the entry line ready to type.
+        """
+        config.set('AprsMessages', 'to', call.upper())
+        config.save_config()
+        self._set_info()
+        self._pile.focus_position = 2
+
+    def _reply_last(self):
+        if self._last_sender:
+            self._set_to(self._last_sender)
+
+    def add_line(self, line, reply_to=None):
         if not self._list.size:
             return
         line = urwidx.safe_text(line)
-        text = urwid.AttrMap(urwid.Text(line), 'monitor_text')
+        text = AprsLine(line, reply_to, self._set_to)
         ends_visible = self._list.ends_visible(self._list.size)
         self._log.append(text)
         if 'bottom' in ends_visible:
@@ -2217,6 +2300,9 @@ class AprsScreen(urwid.WidgetWrap):
         key = self._menubar.keypress(size, key)
         if key:
             key = super().keypress(size, key)
+        if key == 'meta r':
+            self._reply_last()
+            return None
         if key:
             # Up arrow recalls the last sent message into the entry field.
             if key == 'shift up' and self._last_sent and not self._entry.get_edit_text():
@@ -2316,6 +2402,43 @@ class AprsDialog(urwidx.FormDialog):
         vias = re.findall("[A-Z0-9-]+", via)
         info = self.AprsInfo(src, dst, to, ' '.join(vias), port)
         urwid.emit_signal(self, 'aprs_info', info)
+
+
+class RecentStationsDialog(urwidx.Dialog):
+    """
+    A list of the stations most recently messaged, newest first. Choosing
+    one emits 'station_selected' with its callsign.
+    """
+    signals = ['dialog_button', 'station_selected']
+
+    def __init__(self, calls):
+        self._calls = calls
+        self._chosen = None
+        super().__init__("Recent Stations", ['Cancel'], 0)
+        urwid.connect_signal(self, 'dialog_button', self._button_pressed)
+
+    def get_body(self):
+        if not self._calls:
+            items = [urwid.Text("No recent stations", 'center')]
+        else:
+            items = []
+            for call in self._calls:
+                button = urwid.Button(call)
+                urwid.connect_signal(button, 'click', self._station_clicked,
+                                     user_args=[call])
+                items.append(urwid.Padding(
+                    urwid.AttrMap(button, 'button_select', 'button_focus'),
+                    align='center', width=_MAX_CALL_LENGTH + 4))
+        return urwid.Pile([urwid.Divider(), *items, urwid.Divider()])
+
+    def _station_clicked(self, call, button):
+        self._chosen = call
+        self._callback(0)
+
+    def _button_pressed(self, index):
+        if self._chosen:
+            urwid.emit_signal(self, 'station_selected', self._chosen)
+        return True
 
 
 # =============================================================================

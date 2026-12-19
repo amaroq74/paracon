@@ -221,12 +221,33 @@ group messages are shown in magenta.
 If you need to resend or edit a previous message, press Shift-Up when the
 entry field is empty to recall the last sent message.
 
+**Replying and switching stations**
+
+To reply to a message, double-click its line. The sender becomes the new
+``To`` callsign, the status bar is updated, and the cursor moves to the entry
+field so you can start typing. This works for group messages too: the reply
+goes to the station that sent the message, not to the group. Double-clicking
+one of your own sent messages switches back to the station you sent it to.
+Press Alt-R to reply to the most recent message received.
+
+To go back to an earlier conversation, use the To command (Alt-T). It lists
+the stations you have most recently exchanged messages with, newest first.
+Choose one with the arrow keys and Return, or click it, to make it the new
+``To`` callsign; press Esc to close the list without a change. The list holds
+up to 15 stations and is remembered between sessions. Group addresses such as
+``CQ`` are not added to it.
+
+However you change the ``To`` callsign, it is saved, and the Dest/Src dialog
+shows the new value.
+
 **Receiving messages and acknowledgements**
 
 The window shows messages addressed to your configured source callsign, as well
-as group messages: those addressed to ``CQ`` or ``QST``, and bulletins, which
-are addressed to ``BLN`` followed by an identifier (for example, ``BLN1``). Each
-line shows both who the message is from and who it is to.
+as group messages: those addressed to ``CQ``, ``QST`` or ``ALL``; bulletins,
+which are addressed to ``BLN`` followed by an identifier (for example,
+``BLN1``); and weather alerts, which are addressed to ``NWS-``, ``NWS_``,
+``SKY``, ``CWA`` or ``BOM`` followed by an identifier (for example,
+``NWS-WARN``). Each line shows both who the message is from and who it is to.
 
 Group messages are never acknowledged. Since they are often repeated, a group
 message with the same sender, addressee and text is shown only once.
