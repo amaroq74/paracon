@@ -221,6 +221,15 @@ group messages are shown in magenta.
 If you need to resend or edit a previous message, press Shift-Up when the
 entry field is empty to recall the last sent message.
 
+**Replying and switching stations**
+
+To reply to a message, double-click its line. The sender becomes the new
+``To`` callsign, the status bar is updated, and the cursor moves to the entry
+field so you can start typing. This works for group messages too: the reply
+goes to the station that sent the message, not to the group. Double-clicking
+one of your own sent messages switches back to the station you sent it to.
+Press Alt-R to reply to the most recent message received.
+
 **Receiving messages and acknowledgements**
 
 The window shows messages addressed to your configured source callsign, as well

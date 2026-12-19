@@ -56,7 +56,11 @@ def screen(monkeypatch):
     scr._list = MagicMock(size=(80, 20))
     scr.lines = []
     scr.acks = []
-    scr.add_line = scr.lines.append
+    scr.replies = []
+    scr.add_line = lambda line, reply_to=None: (
+        scr.lines.append(line), scr.replies.append(reply_to))
+    scr._set_info = MagicMock()
+    scr._pile = MagicMock()
     scr._send_ack = lambda to, num: scr.acks.append((to, num))
     return scr
 
@@ -193,8 +197,72 @@ def test_recent_list_is_saved(screen):
 
 
 def test_sent_message_remembers_to(screen, monkeypatch):
-    monkeypatch.setattr(_mod.ax25.Address, 'valid_call', lambda c: True)
+    monkeypatch.setattr(
+        _mod.ax25.Address, 'valid_call', lambda c: True, raising=False)
     _mod.config.set('AprsMessages', 'to', 'N0CALL')
     screen._aprs_msg_counter = 0
     screen._send(None, 'hello')
     assert screen._recent_calls() == ['N0CALL']
+
+
+def test_inbound_line_replies_to_sender(screen):
+    screen.receive_unproto_text('W6ABC', _msg(MY_CALL, 'hi{12'))
+    assert screen.replies == ['W6ABC']
+
+
+def test_group_line_replies_to_sender(screen):
+    screen.receive_unproto_text('W6ABC', _msg('CQ', 'hello'))
+    assert screen.replies == ['W6ABC']
+
+
+def test_third_party_line_replies_to_originator(screen):
+    screen.receive_unproto_text(
+        'KC6SSM-5', '}EMAIL>APJIE4,TCPIP,KC6SSM-5*::K6XYZ    :hi')
+    assert screen.replies == ['EMAIL']
+
+
+def test_sent_line_replies_to_destination(screen, monkeypatch):
+    monkeypatch.setattr(
+        _mod.ax25.Address, 'valid_call', lambda c: True, raising=False)
+    _mod.config.set('AprsMessages', 'to', 'N0CALL')
+    screen._aprs_msg_counter = 0
+    screen._send(None, 'hello')
+    assert screen.replies == ['N0CALL']
+
+
+def test_set_to_updates_config_and_focuses_entry(screen):
+    screen._set_to('w6abc-9')
+    assert _mod.config.get('AprsMessages', 'to') == 'W6ABC-9'
+    _mod.config.save_config.assert_called()
+    screen._set_info.assert_called()
+    assert screen._pile.focus_position == 2
+
+
+def test_alt_r_replies_to_last_sender(screen):
+    screen.receive_unproto_text('W6ABC', _msg(MY_CALL, 'hi'))
+    screen.receive_unproto_text('N0CALL', _msg('QST', 'net tonight'))
+    screen._reply_last()
+    assert _mod.config.get('AprsMessages', 'to') == 'N0CALL'
+
+
+def test_alt_r_with_nothing_received_does_nothing(screen):
+    screen._reply_last()
+    assert _mod.config.get('AprsMessages', 'to') is None
+
+
+def test_line_double_click_calls_reply():
+    calls = []
+    line = _mod.AprsLine.__new__(_mod.AprsLine)
+    line.reply_to, line.on_reply = 'W6ABC', calls.append
+    assert line.mouse_event(
+        (80,), 'double mouse press', 1, 0, 0, True) is True
+    assert line.mouse_event((80,), 'mouse press', 1, 0, 0, True) is False
+    assert calls == ['W6ABC']
+
+
+def test_line_without_reply_ignores_double_click():
+    line = _mod.AprsLine.__new__(_mod.AprsLine)
+    line.reply_to, line.on_reply = None, MagicMock()
+    assert line.mouse_event(
+        (80,), 'double mouse press', 1, 0, 0, True) is False
+    line.on_reply.assert_not_called()

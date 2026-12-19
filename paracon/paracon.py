@@ -1960,6 +1960,25 @@ def recent_add(recent, call, limit=RECENT_LIMIT):
     return ([call] + [c for c in recent if c.upper() != call])[:limit]
 
 
+class AprsLine(urwid.WidgetWrap):
+    """
+    One line of the APRS Messages window. A line may carry the station that
+    a reply to it should go to; double-clicking such a line passes that
+    station to on_reply.
+    """
+    def __init__(self, markup, reply_to=None, on_reply=None):
+        self.reply_to = reply_to
+        self.on_reply = on_reply
+        super().__init__(urwid.AttrMap(urwid.Text(markup), 'monitor_text'))
+
+    def mouse_event(self, size, event, button, col, row, focus):
+        if (event == 'double mouse press' and button == 1
+                and self.reply_to and self.on_reply):
+            self.on_reply(self.reply_to)
+            return True
+        return False
+
+
 class AprsScreen(urwid.WidgetWrap):
     """
     A dedicated screen for APRS direct and group messages. Messages are sent as unproto
@@ -2053,7 +2072,7 @@ class AprsScreen(urwid.WidgetWrap):
         ts = datetime.datetime.now().strftime('[%H:%M:%S]')
         num = ' [{}]'.format(msg_num) if msg_num else ''
         self.add_line((attr, '{} From {} To {}{}: {}'.format(
-            ts, call_from, to_call, num, body)))
+            ts, call_from, to_call, num, body)), reply_to=call_from)
         self._last_sender = call_from
         self._remember(call_from)
 
@@ -2187,7 +2206,8 @@ class AprsScreen(urwid.WidgetWrap):
             app.server_disappeared()
             return
         ts = datetime.datetime.now().strftime('[%H:%M:%S]')
-        self.add_line(('aprs_outbound', '{} To {} [{}]: {}'.format(ts, to, self._aprs_msg_counter, text)))
+        self.add_line(('aprs_outbound', '{} To {} [{}]: {}'.format(
+            ts, to, self._aprs_msg_counter, text)), reply_to=to)
         self._last_sent = text
         self._remember(to)
 
@@ -2240,11 +2260,25 @@ class AprsScreen(urwid.WidgetWrap):
     # Display
     # ------------------------------------------------------------------
 
-    def add_line(self, line):
+    def _set_to(self, call):
+        """
+        Make call the station that messages are sent to, save it, and put
+        the cursor in the entry line ready to type.
+        """
+        config.set('AprsMessages', 'to', call.upper())
+        config.save_config()
+        self._set_info()
+        self._pile.focus_position = 2
+
+    def _reply_last(self):
+        if self._last_sender:
+            self._set_to(self._last_sender)
+
+    def add_line(self, line, reply_to=None):
         if not self._list.size:
             return
         line = urwidx.safe_text(line)
-        text = urwid.AttrMap(urwid.Text(line), 'monitor_text')
+        text = AprsLine(line, reply_to, self._set_to)
         ends_visible = self._list.ends_visible(self._list.size)
         self._log.append(text)
         if 'bottom' in ends_visible:
@@ -2254,6 +2288,9 @@ class AprsScreen(urwid.WidgetWrap):
         key = self._menubar.keypress(size, key)
         if key:
             key = super().keypress(size, key)
+        if key == 'meta r':
+            self._reply_last()
+            return None
         if key:
             # Up arrow recalls the last sent message into the entry field.
             if key == 'shift up' and self._last_sent and not self._entry.get_edit_text():
