@@ -2089,7 +2089,10 @@ class AprsScreen(urwid.WidgetWrap):
         """
         if not call or self._is_group_call(call):
             return
-        recent = recent_add(self._recent_calls(), call)
+        old = self._recent_calls()
+        recent = recent_add(old, call)
+        if recent == old:
+            return
         config.set('AprsMessages', 'recent', ' '.join(recent))
         config.save_config()
 

@@ -273,3 +273,10 @@ def test_to_menu_opens_recent_stations(screen):
     screen._choose_recent = MagicMock()
     screen._handle_menu_command(_mod.AprsScreen.MenuCommand.RECENT)
     screen._choose_recent.assert_called_once_with()
+
+
+def test_recent_list_not_saved_when_unchanged(screen):
+    screen._remember('W6ABC')
+    _mod.config.save_config.reset_mock()
+    screen.receive_unproto_text('W6ABC', _msg(MY_CALL, 'again'))
+    _mod.config.save_config.assert_not_called()
