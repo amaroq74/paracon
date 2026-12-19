@@ -224,9 +224,11 @@ entry field is empty to recall the last sent message.
 **Receiving messages and acknowledgements**
 
 The window shows messages addressed to your configured source callsign, as well
-as group messages: those addressed to ``CQ`` or ``QST``, and bulletins, which
-are addressed to ``BLN`` followed by an identifier (for example, ``BLN1``). Each
-line shows both who the message is from and who it is to.
+as group messages: those addressed to ``CQ``, ``QST`` or ``ALL``; bulletins,
+which are addressed to ``BLN`` followed by an identifier (for example,
+``BLN1``); and weather alerts, which are addressed to ``NWS-``, ``NWS_``,
+``SKY``, ``CWA`` or ``BOM`` followed by an identifier (for example,
+``NWS-WARN``). Each line shows both who the message is from and who it is to.
 
 Group messages are never acknowledged. Since they are often repeated, a group
 message with the same sender, addressee and text is shown only once.

@@ -2024,11 +2024,14 @@ class AprsScreen(urwid.WidgetWrap):
     @staticmethod
     def _is_group_call(call):
         """
-        True if the addressee is a general one (CQ, QST, or a bulletin such
-        as BLN1 or BLNA) rather than an individual station.
+        True if the addressee is a general one rather than an individual
+        station: CQ, QST, ALL, a bulletin such as BLN1 or BLNA, or a weather
+        alert (NWS-xxx, NWS_xxx, SKYxxx, CWAxxx, BOMxxx).
         """
         call = call.upper()
-        return call in ('CQ', 'QST') or call.startswith('BLN')
+        return (call in ('CQ', 'QST', 'ALL')
+                or call.startswith(
+                    ('BLN', 'NWS-', 'NWS_', 'SKY', 'CWA', 'BOM')))
 
     def _add_inbound(self, attr, call_from, to_call, msg_num, body):
         ts = datetime.datetime.now().strftime('[%H:%M:%S]')

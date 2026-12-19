@@ -75,7 +75,9 @@ def test_direct_message_shown_and_acked(screen):
     assert screen.acks == [('W6ABC', '12')]
 
 
-@pytest.mark.parametrize('to', ['CQ', 'QST', 'BLN', 'BLN1', 'BLNA', 'BLN1WX'])
+@pytest.mark.parametrize('to', [
+    'CQ', 'QST', 'BLN', 'BLN1', 'BLNA', 'BLN1WX', 'ALL', 'NWS-WARN',
+    'NWS_ADVIS', 'SKYCSL', 'CWAOKC', 'BOMVIC'])
 def test_group_message_shown_but_never_acked(screen, to):
     screen.receive_unproto_text('W6ABC', _msg(to, 'hello{3'))
     assert _shown(screen) == [
@@ -94,6 +96,11 @@ def test_other_addressees_ignored(screen, to):
     screen.receive_unproto_text('W6ABC', _msg(to, 'hello{3'))
     assert screen.lines == []
     assert screen.acks == []
+
+
+@pytest.mark.parametrize('call', ['W6SKY', 'KALL', 'N0BLN', 'ALLEN', 'NWS'])
+def test_callsign_containing_group_word_is_not_group(call):
+    assert _mod.AprsScreen._is_group_call(call) is False
 
 
 def test_repeated_group_message_shown_once(screen):
