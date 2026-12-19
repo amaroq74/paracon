@@ -230,6 +230,16 @@ goes to the station that sent the message, not to the group. Double-clicking
 one of your own sent messages switches back to the station you sent it to.
 Press Alt-R to reply to the most recent message received.
 
+To go back to an earlier conversation, use the To command (Alt-T). It lists
+the stations you have most recently exchanged messages with, newest first.
+Choose one with the arrow keys and Return, or click it, to make it the new
+``To`` callsign; press Esc to close the list without a change. The list holds
+up to 15 stations and is remembered between sessions. Group addresses such as
+``CQ`` are not added to it.
+
+However you change the ``To`` callsign, it is saved, and the Dest/Src dialog
+shows the new value.
+
 **Receiving messages and acknowledgements**
 
 The window shows messages addressed to your configured source callsign, as well

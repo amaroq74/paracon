@@ -266,3 +266,9 @@ def test_line_without_reply_ignores_double_click():
     assert line.mouse_event(
         (80,), 'double mouse press', 1, 0, 0, True) is False
     line.on_reply.assert_not_called()
+
+
+def test_to_menu_opens_recent_stations(screen):
+    screen._choose_recent = MagicMock()
+    screen._handle_menu_command(_mod.AprsScreen.MenuCommand.RECENT)
+    screen._choose_recent.assert_called_once_with()

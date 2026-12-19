@@ -1988,6 +1988,7 @@ class AprsScreen(urwid.WidgetWrap):
     """
     class MenuCommand(Enum):
         CONFIGURE = 'Dest/Src'
+        RECENT = 'To'
 
     def __init__(self, mwin):
         self._aprs_msg_counter = 0
@@ -2225,6 +2226,13 @@ class AprsScreen(urwid.WidgetWrap):
     def _handle_menu_command(self, cmd):
         if cmd is self.MenuCommand.CONFIGURE:
             self._configure()
+        elif cmd is self.MenuCommand.RECENT:
+            self._choose_recent()
+
+    def _choose_recent(self):
+        dlg = RecentStationsDialog(self._recent_calls())
+        urwid.connect_signal(dlg, 'station_selected', self._set_to)
+        dlg.show(app._loop)
 
     def _configure(self):
         dlg = AprsDialog()
@@ -2390,6 +2398,43 @@ class AprsDialog(urwidx.FormDialog):
         vias = re.findall("[A-Z0-9-]+", via)
         info = self.AprsInfo(src, dst, to, ' '.join(vias), port)
         urwid.emit_signal(self, 'aprs_info', info)
+
+
+class RecentStationsDialog(urwidx.Dialog):
+    """
+    A list of the stations most recently messaged, newest first. Choosing
+    one emits 'station_selected' with its callsign.
+    """
+    signals = ['dialog_button', 'station_selected']
+
+    def __init__(self, calls):
+        self._calls = calls
+        self._chosen = None
+        super().__init__("Recent Stations", ['Cancel'], 0)
+        urwid.connect_signal(self, 'dialog_button', self._button_pressed)
+
+    def get_body(self):
+        if not self._calls:
+            items = [urwid.Text("No recent stations", 'center')]
+        else:
+            items = []
+            for call in self._calls:
+                button = urwid.Button(call)
+                urwid.connect_signal(button, 'click', self._station_clicked,
+                                     user_args=[call])
+                items.append(urwid.Padding(
+                    urwid.AttrMap(button, 'button_select', 'button_focus'),
+                    align='center', width=_MAX_CALL_LENGTH + 4))
+        return urwid.Pile([urwid.Divider(), *items, urwid.Divider()])
+
+    def _station_clicked(self, call, button):
+        self._chosen = call
+        self._callback(0)
+
+    def _button_pressed(self, index):
+        if self._chosen:
+            urwid.emit_signal(self, 'station_selected', self._chosen)
+        return True
 
 
 # =============================================================================
