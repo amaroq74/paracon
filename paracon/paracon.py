@@ -1933,6 +1933,7 @@ class UnprotoDialog(urwidx.FormDialog):
         info = self.UnprotoInfo(src, dst, ' '.join(vias), port)
         urwid.emit_signal(self, 'unproto_info', info)
 
+
 # =============================================================================
 # APRS Messages
 # =============================================================================
@@ -1945,6 +1946,20 @@ class UnprotoDialog(urwidx.FormDialog):
 #
 #   Its also temping to put in a retry mechanism for message send, but instead I
 #   opted for allowing a simple shift up key to retrieve last message for manual resend.
+
+# Most stations kept in the APRS Messages recent stations list.
+RECENT_LIMIT = 15
+
+
+def recent_add(recent, call, limit=RECENT_LIMIT):
+    """
+    Return a new recent stations list with call (upper-cased) first, any
+    earlier entry for the same call removed, and no more than limit entries.
+    """
+    call = call.upper()
+    return ([call] + [c for c in recent if c.upper() != call])[:limit]
+
+
 class AprsScreen(urwid.WidgetWrap):
     """
     A dedicated screen for APRS direct and group messages. Messages are sent as unproto
@@ -1959,6 +1974,7 @@ class AprsScreen(urwid.WidgetWrap):
         self._aprs_msg_counter = 0
         self._mon = mwin
         self._last_sent = ''
+        self._last_sender = ''
         self._seen_msg_ids = set()
         self._seen_acks = set()
         self._seen_group_msgs = set()
@@ -2038,6 +2054,23 @@ class AprsScreen(urwid.WidgetWrap):
         num = ' [{}]'.format(msg_num) if msg_num else ''
         self.add_line((attr, '{} From {} To {}{}: {}'.format(
             ts, call_from, to_call, num, body)))
+        self._last_sender = call_from
+        self._remember(call_from)
+
+    def _recent_calls(self):
+        recent = config.get('AprsMessages', 'recent') or ''
+        return recent.split()
+
+    def _remember(self, call):
+        """
+        Move a station to the top of the saved recent stations list. Group
+        addresses such as CQ are never remembered.
+        """
+        if not call or self._is_group_call(call):
+            return
+        recent = recent_add(self._recent_calls(), call)
+        config.set('AprsMessages', 'recent', ' '.join(recent))
+        config.save_config()
 
     def _receive_group_message(self, call_from, to_call, msg_num, body):
         """
@@ -2156,6 +2189,7 @@ class AprsScreen(urwid.WidgetWrap):
         ts = datetime.datetime.now().strftime('[%H:%M:%S]')
         self.add_line(('aprs_outbound', '{} To {} [{}]: {}'.format(ts, to, self._aprs_msg_counter, text)))
         self._last_sent = text
+        self._remember(to)
 
     def _valid_config(self, src, to):
         if not src or not ax25.Address.valid_call(src):

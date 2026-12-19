@@ -45,12 +45,14 @@ def screen(monkeypatch):
     values = {('AprsMessages', 'source'): MY_CALL}
     cfg = MagicMock()
     cfg.get.side_effect = lambda s, k: values.get((s, k))
+    cfg.set.side_effect = lambda s, k, v: values.__setitem__((s, k), v)
     monkeypatch.setattr(_mod, 'config', cfg)
     monkeypatch.setattr(_mod, 'app', MagicMock(), raising=False)
     scr = _mod.AprsScreen.__new__(_mod.AprsScreen)
     scr._seen_msg_ids = set()
     scr._seen_acks = set()
     scr._seen_group_msgs = set()
+    scr._last_sender = ''
     scr._list = MagicMock(size=(80, 20))
     scr.lines = []
     scr.acks = []
@@ -142,3 +144,57 @@ def test_bulletin_missed_before_window_opened_is_shown_on_repeat(screen):
     screen._list.size = (80, 20)
     screen.receive_unproto_text('W6ABC', _msg('BLN1', 'Net'))
     assert len(screen.lines) == 1
+
+
+def test_recent_add_puts_newest_first_and_dedupes():
+    assert _mod.recent_add(['W6ABC', 'N0CALL'], 'n0call') == [
+        'N0CALL', 'W6ABC']
+
+
+def test_recent_add_keeps_ssids_distinct():
+    assert _mod.recent_add(['W6ABC'], 'w6abc-9') == ['W6ABC-9', 'W6ABC']
+
+
+def test_recent_add_caps_at_limit():
+    calls = ['K{}AAA'.format(i) for i in range(15)]
+    assert _mod.recent_add(calls, 'W6NEW') == ['W6NEW'] + calls[:14]
+
+
+@pytest.mark.parametrize('stored', [None, ''])
+def test_recent_calls_empty_when_unset(screen, stored):
+    _mod.config.set('AprsMessages', 'recent', stored)
+    assert screen._recent_calls() == []
+
+
+def test_received_direct_message_remembers_sender(screen):
+    screen.receive_unproto_text('W6ABC', _msg(MY_CALL, 'hi{12'))
+    assert screen._recent_calls() == ['W6ABC']
+    assert screen._last_sender == 'W6ABC'
+
+
+def test_received_group_message_remembers_sender_not_group(screen):
+    screen.receive_unproto_text('W6ABC', _msg('CQ', 'hello'))
+    assert screen._recent_calls() == ['W6ABC']
+
+
+def test_message_to_someone_else_not_remembered(screen):
+    screen.receive_unproto_text('W6ABC', _msg('N0CALL', 'hi'))
+    assert screen._recent_calls() == []
+
+
+def test_remember_ignores_group_address(screen):
+    screen._remember('QST')
+    assert screen._recent_calls() == []
+
+
+def test_recent_list_is_saved(screen):
+    screen._remember('W6ABC')
+    _mod.config.save_config.assert_called()
+
+
+def test_sent_message_remembers_to(screen, monkeypatch):
+    monkeypatch.setattr(_mod.ax25.Address, 'valid_call', lambda c: True)
+    _mod.config.set('AprsMessages', 'to', 'N0CALL')
+    screen._aprs_msg_counter = 0
+    screen._send(None, 'hello')
+    assert screen._recent_calls() == ['N0CALL']
