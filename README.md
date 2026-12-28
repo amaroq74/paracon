@@ -1,5 +1,8 @@
 # PyHam Paracon
 
+This is a fork of [mfncooper/paracon](https://github.com/mfncooper/paracon) that adds
+APRS messaging. See the [project page](https://n6amq.com/paracon/) for what is different.
+
 ## Overview
 
 Paracon is a packet radio terminal for Linux, Mac and Windows. It is focused
