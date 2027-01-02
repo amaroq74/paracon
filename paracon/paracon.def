@@ -21,6 +21,11 @@ destination = APICON
 to = 
 via = 
 recent = 
+beacon_gps = true
+beacon_lat = 
+beacon_lon = 
+beacon_symbol = /-
+beacon_message = 
 
 [Monitor]
 port = -1
