@@ -17,10 +17,12 @@ import logging
 import pathlib
 import re
 import sys
+import threading
 import time
 from typing import NamedTuple
 import urwid
 
+import aprspos
 import ax25
 import ax25.netrom
 import config
@@ -122,6 +124,21 @@ def callsign_filter(widget, key):
                 or len(widget.edit_text) >= _MAX_CALL_LENGTH):
             return None
         key = key.upper()
+    return key
+
+
+def position_filter(widget, key):
+    if widget.valid_char(key) and key not in '0123456789.-':
+        return None
+    return key
+
+
+def beacon_message_filter(widget, key):
+    # APRS comments are printable ASCII, with '|' and '~' reserved
+    if widget.valid_char(key):
+        if (not ' ' <= key <= '}' or key == '|'
+                or len(widget.edit_text) >= aprspos.MAX_COMMENT):
+            return None
     return key
 
 
@@ -1990,12 +2007,18 @@ class AprsScreen(urwid.WidgetWrap):
     class MenuCommand(Enum):
         CONFIGURE = 'Dest/Src'
         RECENT = 'To'
+        BEACON = 'Beacon'
+        POSITION = 'Pos'
+
+    # How often to check whether the GPS lookup has finished, in seconds
+    _GPS_POLL_PERIOD = 0.1
 
     def __init__(self, mwin):
         self._aprs_msg_counter = 0
         self._mon = mwin
         self._last_sent = ''
         self._last_sender = ''
+        self._beacon_pending = False
         self._seen_msg_ids = set()
         self._seen_acks = set()
         self._seen_group_msgs = set()
@@ -2216,6 +2239,87 @@ class AprsScreen(urwid.WidgetWrap):
         self._last_sent = text
         self._remember(to)
 
+    # ------------------------------------------------------------------
+    # Position beacon
+    # The GPS lookup can take a few seconds, so it runs on its own thread.
+    # That thread only fills in the result; an alarm picks it up, so that
+    # the UI and the server are only ever used from the main loop.
+    # ------------------------------------------------------------------
+
+    def _beacon(self):
+        if self._beacon_pending:
+            return
+        if not app.server:
+            self.add_line(('aprs_error', 'Not connected to AGWPE server'))
+            return
+        if not config.get_bool('AprsMessages', 'beacon_gps'):
+            self._send_beacon(None)
+            return
+        self._beacon_pending = True
+        result = []
+        thread = threading.Thread(
+            target=self._look_up_gps, args=(result,), daemon=True)
+        thread.start()
+        self._poll_gps(app._loop, (thread, result))
+
+    @staticmethod
+    def _look_up_gps(result):
+        result.append(aprspos.gps_position())
+
+    def _poll_gps(self, loop, lookup):
+        thread, result = lookup
+        if thread.is_alive():
+            loop.set_alarm_in(self._GPS_POLL_PERIOD, self._poll_gps, lookup)
+            return
+        self._beacon_pending = False
+        self._send_beacon(result[0] if result else None)
+
+    def _send_beacon(self, gps):
+        """
+        Send one position beacon, using the typed position if gps is None.
+        """
+        if not app.server:
+            self.add_line(('aprs_error', 'Not connected to AGWPE server'))
+            return
+        position = gps or aprspos.parse_position(
+            config.get('AprsMessages', 'beacon_lat'),
+            config.get('AprsMessages', 'beacon_lon'))
+        if not position:
+            self.add_line((
+                'aprs_error',
+                'Beacon not sent: no position available (set one with Pos)'))
+            return
+        src = (config.get('AprsMessages', 'source')
+               or config.get('Setup', 'callsign'))
+        if not src or not ax25.Address.valid_call(src):
+            self.add_line((
+                'aprs_error', 'Beacon not sent: a valid source is required'))
+            return
+        dst = config.get('AprsMessages', 'destination') or 'APICON'
+        via = config.get('AprsMessages', 'via') or ''
+        port = config.get_int('AprsMessages', 'port')
+        if port is not None:
+            port = app.ports.valid_port(port)
+        if port is None:
+            port = app.ports.port_for_index(0)
+        symbol = config.get('AprsMessages', 'beacon_symbol')
+        if not aprspos.valid_symbol(symbol):
+            symbol = aprspos.DEFAULT_SYMBOL
+        message = config.get('AprsMessages', 'beacon_message') or ''
+        payload = aprspos.format_position(position, symbol, message)
+        try:
+            app.server.send_unproto(
+                port, src, dst, payload, via.split() if via else None)
+        except BrokenPipeError:
+            self.add_line(('aprs_error', 'AGWPE server has disconnected'))
+            app.server_disappeared()
+            return
+        ts = datetime.datetime.now().strftime('[%H:%M:%S]')
+        self.add_line(('aprs_outbound', '{} Beacon sent ({}): {} {} {}'.format(
+            ts, 'GPS' if gps else 'fixed',
+            aprspos.format_latitude(position[0]),
+            aprspos.format_longitude(position[1]), message).rstrip()))
+
     def _valid_config(self, src, to):
         if not src or not ax25.Address.valid_call(src):
             return False
@@ -2232,6 +2336,10 @@ class AprsScreen(urwid.WidgetWrap):
             self._configure()
         elif cmd is self.MenuCommand.RECENT:
             self._choose_recent()
+        elif cmd is self.MenuCommand.BEACON:
+            self._beacon()
+        elif cmd is self.MenuCommand.POSITION:
+            self._configure_beacon()
 
     def _choose_recent(self):
         dlg = RecentStationsDialog(self._recent_calls())
@@ -2242,6 +2350,21 @@ class AprsScreen(urwid.WidgetWrap):
         dlg = AprsDialog()
         urwid.connect_signal(dlg, 'aprs_info', self._change_config)
         dlg.show(app._loop)
+
+    def _configure_beacon(self):
+        dlg = BeaconDialog()
+        urwid.connect_signal(dlg, 'beacon_info', self._change_beacon_config)
+        dlg.show(app._loop)
+
+    def _change_beacon_config(self, info):
+        config.set_bool('AprsMessages', 'beacon_gps', info.gps)
+        config.set('AprsMessages', 'beacon_lat', info.lat)
+        config.set('AprsMessages', 'beacon_lon', info.lon)
+        config.set('AprsMessages', 'beacon_symbol', info.symbol)
+        # The config file treats a lone '%' as the start of a reference
+        config.set('AprsMessages', 'beacon_message',
+                   info.message.replace('%', '%%'))
+        config.save_config()
 
     def _change_config(self, info):
         config.set('AprsMessages', 'source', info.src)
@@ -2402,6 +2525,77 @@ class AprsDialog(urwidx.FormDialog):
         vias = re.findall("[A-Z0-9-]+", via)
         info = self.AprsInfo(src, dst, to, ' '.join(vias), port)
         urwid.emit_signal(self, 'aprs_info', info)
+
+
+class BeaconDialog(urwidx.FormDialog):
+    signals = ['beacon_info']
+
+    _SOURCES = ['GPS, else typed position', 'Typed position only']
+
+    class BeaconInfo(NamedTuple):
+        gps: bool
+        lat: str
+        lon: str
+        symbol: str
+        message: str
+
+    def __init__(self):
+        super().__init__("APRS Position Beacon")
+
+    def add_fields(self):
+        gps = config.get_bool('AprsMessages', 'beacon_gps')
+        symbol = config.get('AprsMessages', 'beacon_symbol')
+        if not aprspos.valid_symbol(symbol):
+            symbol = aprspos.DEFAULT_SYMBOL
+        self._symbols = list(aprspos.SYMBOLS)
+        codes = [code for _, code in self._symbols]
+        if symbol not in codes:
+            # Keep a symbol that was set by editing the config file
+            self._symbols.append(('Other ({})'.format(symbol), symbol))
+            codes.append(symbol)
+        self.add_group('position', "Position")
+        self.add_dropdown_field(
+            'source', '   Source', self._SOURCES, 0 if gps else 1,
+            group='position')
+        self.add_edit_str_field(
+            'lat', ' Latitude', group='position', filter=position_filter,
+            value=config.get('AprsMessages', 'beacon_lat') or '')
+        self.add_edit_str_field(
+            'lon', 'Longitude', group='position', filter=position_filter,
+            value=config.get('AprsMessages', 'beacon_lon') or '')
+        self.add_group('beacon', "Beacon")
+        self.add_dropdown_field(
+            'symbol', ' Symbol', [name for name, _ in self._symbols],
+            codes.index(symbol), group='beacon')
+        self.add_edit_str_field(
+            'message', 'Message', group='beacon',
+            filter=beacon_message_filter,
+            value=config.get('AprsMessages', 'beacon_message') or '')
+
+    def _uses_gps(self):
+        return self.get_dropdown_value('source')[0] == 0
+
+    def validate(self):
+        lat = self.get_edit_str_value('lat')
+        lon = self.get_edit_str_value('lon')
+        if not lat and not lon and self._uses_gps():
+            return None
+        if not lat or not lon:
+            return "Latitude and longitude are required"
+        if not aprspos.parse_position(lat, 0):
+            return "Latitude must be from -90 to 90 degrees"
+        if not aprspos.parse_position(0, lon):
+            return "Longitude must be from -180 to 180 degrees"
+        return None
+
+    def save(self):
+        info = self.BeaconInfo(
+            self._uses_gps(),
+            self.get_edit_str_value('lat'),
+            self.get_edit_str_value('lon'),
+            self._symbols[self.get_dropdown_value('symbol')[0]][1],
+            self.get_edit_str_value('message').strip())
+        urwid.emit_signal(self, 'beacon_info', info)
 
 
 class RecentStationsDialog(urwidx.Dialog):

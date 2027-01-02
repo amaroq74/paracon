@@ -240,6 +240,25 @@ up to 15 stations and is remembered between sessions. Group addresses such as
 However you change the ``To`` callsign, it is saved, and the Dest/Src dialog
 shows the new value.
 
+**Sending a position beacon**
+
+Use the Beacon command (Alt-B) to transmit your position once. It uses the
+source callsign, destination, via path and port from the Dest/Src dialog, and
+does not disturb any message you are typing. Paracon never sends a beacon on
+its own.
+
+Use the Pos command (Alt-P) to set what is sent. Enter the latitude and
+longitude in decimal degrees, with south and west negative (for example,
+``37.425`` and ``-122.085``). You can also choose the map symbol, and enter a
+message of up to 43 characters to follow the position.
+
+With the source set to ``GPS, else typed position``, Paracon asks a ``gpsd``
+server running on the same computer for your current position, waiting up to
+three seconds for a fix. If there is none, it sends the position you typed
+instead. The line shown for each beacon says which one was sent: ``(GPS)`` or
+``(fixed)``. If neither is available, nothing is transmitted. Choose ``Typed
+position only`` if you do not want to use a GPS.
+
 **Receiving messages and acknowledgements**
 
 The window shows messages addressed to your configured source callsign, as well
